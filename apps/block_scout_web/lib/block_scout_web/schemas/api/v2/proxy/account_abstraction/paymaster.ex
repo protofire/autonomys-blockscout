@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: LicenseRef-Blockscout
 defmodule BlockScoutWeb.Schemas.API.V2.Proxy.AccountAbstraction.Paymaster do
   @moduledoc """
   This module defines the schema for the Paymaster struct.
@@ -8,6 +9,7 @@ defmodule BlockScoutWeb.Schemas.API.V2.Proxy.AccountAbstraction.Paymaster do
   alias OpenApiSpex.Schema
 
   OpenApiSpex.schema(%{
+    title: "AccountAbstractionPaymaster",
     description: "Paymaster struct.",
     type: :object,
     properties: %{

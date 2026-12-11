@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: LicenseRef-Blockscout
 defmodule BlockScoutWeb.AccessHelper do
   @moduledoc """
   Helper to restrict access to some pages filtering by address
@@ -13,8 +14,6 @@ defmodule BlockScoutWeb.AccessHelper do
   alias Plug.Conn
 
   alias RemoteIp
-
-  require Logger
 
   @invalid_address_hash "Invalid address hash"
   @restricted_access "Restricted access"

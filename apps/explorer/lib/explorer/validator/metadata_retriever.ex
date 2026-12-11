@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: LicenseRef-Blockscout
 defmodule Explorer.Validator.MetadataRetriever do
   @moduledoc """
   Consults the configured smart contracts to fetch the validators' metadata
@@ -95,6 +96,6 @@ defmodule Explorer.Validator.MetadataRetriever do
     :explorer
     |> Application.app_dir("priv/contracts_abi/poa/#{file_name}")
     |> File.read!()
-    |> Jason.decode!()
+    |> Utils.JSON.decode!()
   end
 end

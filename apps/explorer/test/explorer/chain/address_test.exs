@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: LicenseRef-Blockscout
 defmodule Explorer.Chain.AddressTest do
   use Explorer.DataCase
 
@@ -78,6 +79,46 @@ defmodule Explorer.Chain.AddressTest do
                |> Enum.map(& &1.hash)
     end
 
+    test "leaves out the addresses configured in TOP_ADDRESSES_EXCLUDED_ADDRESSES" do
+      excluded = insert(:address, fetched_coin_balance: 10, transactions_count: 10)
+
+      kept_hashes =
+        2..1//-1
+        |> Enum.map(&insert(:address, fetched_coin_balance: &1, transactions_count: &1))
+        |> Enum.map(& &1.hash)
+
+      with_excluded_top_addresses([excluded.hash], fn ->
+        # first page, served through the cache refill
+        assert kept_hashes == Address.list_top_addresses() |> Enum.map(& &1.hash)
+
+        # sorted request, served straight from the database
+        assert kept_hashes ==
+                 [sorting: [desc: :transactions_count]]
+                 |> Address.list_top_addresses()
+                 |> Enum.map(& &1.hash)
+      end)
+
+      assert [excluded.hash | kept_hashes] == Address.list_top_addresses() |> Enum.map(& &1.hash)
+    end
+
+    defp with_excluded_top_addresses(hashes, fun) do
+      initial = Application.get_env(:explorer, Address)
+
+      Application.put_env(
+        :explorer,
+        Address,
+        Keyword.merge(initial || [], excluded_top_addresses: Enum.map(hashes, &to_string/1))
+      )
+
+      try do
+        fun.()
+      after
+        if initial,
+          do: Application.put_env(:explorer, Address, initial),
+          else: Application.delete_env(:explorer, Address)
+      end
+    end
+
     # flaky test
     # test "with top addresses in order with matching value" do
     #   test_hashes =
@@ -155,7 +196,7 @@ defmodule Explorer.Chain.AddressTest do
             :token,
             [smart_contract: :smart_contract_additional_sources],
             Explorer.Chain.SmartContract.Proxy.Models.Implementation.proxy_implementations_association()
-          ] ++ Address.contract_creation_transaction_associations()
+          ] ++ [Address.contract_creation_transaction_association()]
         )
 
       options = [
@@ -163,59 +204,13 @@ defmodule Explorer.Chain.AddressTest do
           :names => :optional,
           :smart_contract => :optional,
           :token => :optional,
-          Address.contract_creation_transaction_associations() => :optional
+          Address.contract_creation_transaction_association() => :optional
         }
       ]
 
       response = Address.find_contract_address(address.hash, options)
 
       assert response == {:ok, address}
-    end
-  end
-
-  describe "contract_creation_transaction_associations/1" do
-    test "by default includes both transaction and internal transaction associations" do
-      associations = Address.contract_creation_transaction_associations()
-
-      assert Enum.any?(associations, &Keyword.has_key?(&1, :contract_creation_transaction))
-      assert Enum.any?(associations, &Keyword.has_key?(&1, :contract_creation_internal_transaction))
-    end
-
-    test "includes both associations when include_internal_transaction is true" do
-      associations = Address.contract_creation_transaction_associations(true)
-
-      assert Enum.any?(associations, &Keyword.has_key?(&1, :contract_creation_transaction))
-      assert Enum.any?(associations, &Keyword.has_key?(&1, :contract_creation_internal_transaction))
-    end
-
-    test "excludes internal transaction association when include_internal_transaction is false" do
-      associations = Address.contract_creation_transaction_associations(false)
-
-      assert Enum.any?(associations, &Keyword.has_key?(&1, :contract_creation_transaction))
-      refute Enum.any?(associations, &Keyword.has_key?(&1, :contract_creation_internal_transaction))
-    end
-  end
-
-  describe "contract_creation_transaction_with_from_address_associations/1" do
-    test "by default includes both transaction and internal transaction associations" do
-      associations = Address.contract_creation_transaction_with_from_address_associations()
-
-      assert Enum.any?(associations, &Keyword.has_key?(&1, :contract_creation_transaction))
-      assert Enum.any?(associations, &Keyword.has_key?(&1, :contract_creation_internal_transaction))
-    end
-
-    test "includes both associations when include_internal_transaction is true" do
-      associations = Address.contract_creation_transaction_with_from_address_associations(true)
-
-      assert Enum.any?(associations, &Keyword.has_key?(&1, :contract_creation_transaction))
-      assert Enum.any?(associations, &Keyword.has_key?(&1, :contract_creation_internal_transaction))
-    end
-
-    test "excludes internal transaction association when include_internal_transaction is false" do
-      associations = Address.contract_creation_transaction_with_from_address_associations(false)
-
-      assert Enum.any?(associations, &Keyword.has_key?(&1, :contract_creation_transaction))
-      refute Enum.any?(associations, &Keyword.has_key?(&1, :contract_creation_internal_transaction))
     end
   end
 end

@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: LicenseRef-Blockscout
 defmodule Indexer.Supervisor do
   @moduledoc """
   Supervisor of all indexer worker supervision trees
@@ -34,6 +35,7 @@ defmodule Indexer.Supervisor do
   alias Indexer.Fetcher.Stats.HotSmartContracts
   alias Indexer.Fetcher.TokenBalance.Current, as: TokenBalanceCurrent
   alias Indexer.Fetcher.TokenBalance.Historical, as: TokenBalanceHistorical
+  alias Indexer.Fetcher.TokenInstance.MediaType, as: TokenInstanceMediaType
   alias Indexer.Fetcher.TokenInstance.Realtime, as: TokenInstanceRealtime
   alias Indexer.Fetcher.TokenInstance.Retry, as: TokenInstanceRetry
   alias Indexer.Fetcher.TokenInstance.Sanitize, as: TokenInstanceSanitize
@@ -41,9 +43,11 @@ defmodule Indexer.Supervisor do
   alias Indexer.Fetcher.TokenInstance.SanitizeERC721, as: TokenInstanceSanitizeERC721
 
   alias Indexer.Fetcher.{
+    AddressImporter,
     AddressNonceUpdater,
     BlockReward,
     ContractCode,
+    CurrentTokenBalanceImporter,
     EmptyBlocksSanitizer,
     InternalTransaction,
     PendingBlockOperationsSanitizer,
@@ -52,9 +56,10 @@ defmodule Indexer.Supervisor do
     RootstockData,
     Token,
     TokenCountersUpdater,
+    TokenInstanceImporter,
     TokenTotalSupplyUpdater,
+    TokenUIMultiplierUpdater,
     TokenUpdater,
-    TransactionAction,
     UncleBlock,
     Withdrawal
   }
@@ -69,10 +74,7 @@ defmodule Indexer.Supervisor do
 
   alias Indexer.Migrator.RecoveryWETHTokenTransfers
 
-  alias Indexer.Temporary.{
-    UncatalogedTokenTransfers,
-    UnclesWithoutIndex
-  }
+  alias Indexer.Temporary.UnclesWithoutIndex
 
   alias Indexer.Utils.EventNotificationsCleaner
 
@@ -152,7 +154,7 @@ defmodule Indexer.Supervisor do
         {TokenInstanceSanitize.Supervisor, [[memory_monitor: memory_monitor]]},
         configure(TokenInstanceSanitizeERC721, [[memory_monitor: memory_monitor]]),
         configure(TokenInstanceSanitizeERC1155, [[memory_monitor: memory_monitor]]),
-        configure(TransactionAction.Supervisor, [[memory_monitor: memory_monitor]]),
+        {TokenInstanceMediaType.Supervisor, [[memory_monitor: memory_monitor]]},
         {ContractCode.Supervisor,
          [[json_rpc_named_arguments: json_rpc_named_arguments, memory_monitor: memory_monitor]]},
         {TokenBalanceHistorical.Supervisor,
@@ -225,18 +227,10 @@ defmodule Indexer.Supervisor do
          [
            [memory_monitor: memory_monitor]
          ]},
-        configure(Indexer.Fetcher.PolygonZkevm.BridgeL1.Supervisor, [[memory_monitor: memory_monitor]]),
-        configure(Indexer.Fetcher.PolygonZkevm.BridgeL1Tokens.Supervisor, [[memory_monitor: memory_monitor]]),
-        configure(Indexer.Fetcher.PolygonZkevm.BridgeL2.Supervisor, [
-          [json_rpc_named_arguments: json_rpc_named_arguments, memory_monitor: memory_monitor]
-        ]),
         configure(ZkSyncTransactionBatch.Supervisor, [
           [json_rpc_named_arguments: json_rpc_named_arguments, memory_monitor: memory_monitor]
         ]),
         configure(ZkSyncBatchesStatusTracker.Supervisor, [
-          [json_rpc_named_arguments: json_rpc_named_arguments, memory_monitor: memory_monitor]
-        ]),
-        configure(Indexer.Fetcher.PolygonZkevm.TransactionBatch.Supervisor, [
           [json_rpc_named_arguments: json_rpc_named_arguments, memory_monitor: memory_monitor]
         ]),
         configure(ArbitrumTrackingMessagesOnL1.Supervisor, [
@@ -279,13 +273,13 @@ defmodule Indexer.Supervisor do
         {EmptyBlocksSanitizer.Supervisor, [[json_rpc_named_arguments: json_rpc_named_arguments]]},
         {PendingTransactionsSanitizer, [[json_rpc_named_arguments: json_rpc_named_arguments]]},
         {TokenTotalSupplyUpdater, [[]]},
+        {TokenUIMultiplierUpdater, [[]]},
         AddressNonceUpdater,
 
         # Notifications cleaner
         configure(EventNotificationsCleaner, [[]]),
 
         # Temporary workers
-        {UncatalogedTokenTransfers.Supervisor, [[]]},
         {UnclesWithoutIndex.Supervisor,
          [[json_rpc_named_arguments: json_rpc_named_arguments, memory_monitor: memory_monitor]]},
         {PendingOpsCleaner, [[], []]},
@@ -312,6 +306,7 @@ defmodule Indexer.Supervisor do
 
     all_fetchers =
       basic_fetchers
+      |> maybe_add_async_importers()
       |> maybe_add_bridged_tokens_fetchers()
       |> add_chain_type_dependent_fetchers()
       |> maybe_add_block_reward_fetcher(
@@ -323,6 +318,14 @@ defmodule Indexer.Supervisor do
       all_fetchers,
       strategy: :one_for_one
     )
+  end
+
+  defp maybe_add_async_importers(basic_fetchers) do
+    if Application.get_env(:indexer, :enable_partial_async_import?) do
+      [AddressImporter, TokenInstanceImporter, CurrentTokenBalanceImporter | basic_fetchers]
+    else
+      basic_fetchers
+    end
   end
 
   defp maybe_add_bridged_tokens_fetchers(basic_fetchers) do

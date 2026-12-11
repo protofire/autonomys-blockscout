@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: LicenseRef-Blockscout
 defmodule BlockScoutWeb.Schemas.API.V2.Optimism.Deposit.MainPage do
   @moduledoc """
   This module defines the schema for the Optimism Deposit struct for the main page.
@@ -8,6 +9,7 @@ defmodule BlockScoutWeb.Schemas.API.V2.Optimism.Deposit.MainPage do
   alias OpenApiSpex.Schema
 
   OpenApiSpex.schema(%{
+    title: "OptimismDepositMainPage",
     description: "Optimism Deposit struct for the main page.",
     type: :object,
     properties: %{

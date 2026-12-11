@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: LicenseRef-Blockscout
 defmodule BlockScoutWeb.Schemas.API.V2.Proxy.AccountAbstraction.Bundler do
   @moduledoc """
   This module defines the schema for the Bundler struct.
@@ -8,6 +9,7 @@ defmodule BlockScoutWeb.Schemas.API.V2.Proxy.AccountAbstraction.Bundler do
   alias OpenApiSpex.Schema
 
   OpenApiSpex.schema(%{
+    title: "AccountAbstractionBundler",
     description: "Bundler struct.",
     type: :object,
     properties: %{

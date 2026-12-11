@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: LicenseRef-Blockscout
 defmodule BlockScoutWeb.API.V2.OptimismController do
   use BlockScoutWeb, :controller
   use OpenApiSpex.ControllerSpecs
@@ -6,9 +7,8 @@ defmodule BlockScoutWeb.API.V2.OptimismController do
 
   import BlockScoutWeb.Chain,
     only: [
-      next_page_params: 3,
-      paging_options: 1,
-      split_list_by_page: 1
+      paginate_list: 3,
+      paging_options: 1
     ]
 
   import Explorer.Helper, only: [hash_to_binary: 1]
@@ -17,6 +17,7 @@ defmodule BlockScoutWeb.API.V2.OptimismController do
   alias BlockScoutWeb.Schemas.API.V2.ErrorResponses.NotFoundResponse
   alias Explorer.{Chain, PagingOptions}
   alias Explorer.Chain.Cache.ChainId
+  alias Explorer.Chain.Cache.Counters.Optimism.DepositsCount, as: DepositsCountCache
   alias Explorer.Chain.{Data, Hash, Token, Transaction}
 
   alias Explorer.Chain.Optimism.{
@@ -36,6 +37,8 @@ defmodule BlockScoutWeb.API.V2.OptimismController do
 
   plug(OpenApiSpex.Plug.CastAndValidate, json_render_error_v2: true)
 
+  tags(["optimism"])
+
   @api_true [api?: true]
 
   operation :batches,
@@ -43,20 +46,15 @@ defmodule BlockScoutWeb.API.V2.OptimismController do
     description: "Retrieves a paginated list of batches.",
     parameters:
       base_params() ++
-        define_paging_params([
-          "id",
-          "items_count"
-        ]),
+        define_paging_params(["id"]),
     responses: [
       ok:
         {"List of batches.", "application/json",
          paginated_response(
            items: Schemas.Optimism.Batch,
            next_page_params_example: %{
-             "id" => 394_591,
-             "items_count" => 50
-           },
-           title_prefix: "Batches"
+             "id" => 394_591
+           }
          )},
       unprocessable_entity: JsonErrorResponse.response()
     ]
@@ -66,15 +64,16 @@ defmodule BlockScoutWeb.API.V2.OptimismController do
   """
   @spec batches(Plug.Conn.t(), map()) :: Plug.Conn.t()
   def batches(conn, params) do
-    {batches, next_page} =
+    options =
       params
       |> paging_options()
       |> Keyword.put(:api?, true)
       |> Keyword.put(:only_view_ready?, true)
-      |> FrameSequence.list()
-      |> split_list_by_page()
 
-    next_page_params = next_page_params(next_page, batches, params)
+    {batches, next_page_params} =
+      options
+      |> FrameSequence.list()
+      |> paginate_list(params, options[:paging_options])
 
     items =
       batches
@@ -148,7 +147,7 @@ defmodule BlockScoutWeb.API.V2.OptimismController do
           %OpenApiSpex.Parameter{
             name: :commitment,
             in: :path,
-            schema: Schemas.General.HexString,
+            schema: Schemas.General.HexData,
             required: true,
             description: "Celestia blob commitment in the path."
           }
@@ -226,20 +225,15 @@ defmodule BlockScoutWeb.API.V2.OptimismController do
     description: "Retrieves a paginated list of output roots.",
     parameters:
       base_params() ++
-        define_paging_params([
-          "index",
-          "items_count"
-        ]),
+        define_paging_params(["index"]),
     responses: [
       ok:
         {"List of output roots.", "application/json",
          paginated_response(
            items: Schemas.Optimism.OutputRoot,
            next_page_params_example: %{
-             "index" => 8829,
-             "items_count" => 50
-           },
-           title_prefix: "OutputRoots"
+             "index" => 8829
+           }
          )},
       unprocessable_entity: JsonErrorResponse.response()
     ]
@@ -249,14 +243,15 @@ defmodule BlockScoutWeb.API.V2.OptimismController do
   """
   @spec output_roots(Plug.Conn.t(), map()) :: Plug.Conn.t()
   def output_roots(conn, params) do
-    {roots, next_page} =
+    roots_options =
       params
       |> paging_options()
       |> Keyword.put(:api?, true)
-      |> OutputRoot.list()
-      |> split_list_by_page()
 
-    next_page_params = next_page_params(next_page, roots, params)
+    {roots, next_page_params} =
+      roots_options
+      |> OutputRoot.list()
+      |> paginate_list(params, roots_options[:paging_options])
 
     conn
     |> put_status(200)
@@ -288,20 +283,15 @@ defmodule BlockScoutWeb.API.V2.OptimismController do
     description: "Retrieves a paginated list of games.",
     parameters:
       base_params() ++
-        define_paging_params([
-          "index",
-          "items_count"
-        ]),
+        define_paging_params(["index"]),
     responses: [
       ok:
         {"List of games.", "application/json",
          paginated_response(
            items: Schemas.Optimism.Game,
            next_page_params_example: %{
-             "index" => 12967,
-             "items_count" => 50
-           },
-           title_prefix: "Games"
+             "index" => 12967
+           }
          )},
       unprocessable_entity: JsonErrorResponse.response()
     ]
@@ -311,14 +301,15 @@ defmodule BlockScoutWeb.API.V2.OptimismController do
   """
   @spec games(Plug.Conn.t(), map()) :: Plug.Conn.t()
   def games(conn, params) do
-    {games, next_page} =
+    games_options =
       params
       |> paging_options()
       |> Keyword.put(:api?, true)
-      |> DisputeGame.list()
-      |> split_list_by_page()
 
-    next_page_params = next_page_params(next_page, games, params)
+    {games, next_page_params} =
+      games_options
+      |> DisputeGame.list()
+      |> paginate_list(params, games_options[:paging_options])
 
     conn
     |> put_status(200)
@@ -354,22 +345,16 @@ defmodule BlockScoutWeb.API.V2.OptimismController do
     description: "Retrieves a paginated list of deposits.",
     parameters:
       base_params() ++
-        define_paging_params([
-          "items_count",
-          "l1_block_number",
-          "transaction_hash"
-        ]),
+        define_paging_params(["l1_block_number", "transaction_hash"]),
     responses: [
       ok:
         {"List of deposits.", "application/json",
          paginated_response(
            items: Schemas.Optimism.Deposit,
            next_page_params_example: %{
-             "items_count" => 50,
              "l1_block_number" => 23_937_283,
              "transaction_hash" => "0x5dc155c382d95353c5876e735d675d284e3b29b1379e5859dc35cfd4a1dd5188"
-           },
-           title_prefix: "Deposits"
+           }
          )},
       unprocessable_entity: JsonErrorResponse.response()
     ]
@@ -379,14 +364,15 @@ defmodule BlockScoutWeb.API.V2.OptimismController do
   """
   @spec deposits(Plug.Conn.t(), map()) :: Plug.Conn.t()
   def deposits(conn, params) do
-    {deposits, next_page} =
+    deposits_options =
       params
       |> paging_options()
       |> Keyword.put(:api?, true)
-      |> Deposit.list()
-      |> split_list_by_page()
 
-    next_page_params = next_page_params(next_page, deposits, params)
+    {deposits, next_page_params} =
+      deposits_options
+      |> Deposit.list()
+      |> paginate_list(params, deposits_options[:paging_options])
 
     conn
     |> put_status(200)
@@ -438,7 +424,11 @@ defmodule BlockScoutWeb.API.V2.OptimismController do
   """
   @spec deposits_count(Plug.Conn.t(), map()) :: Plug.Conn.t()
   def deposits_count(conn, _params) do
-    count = Deposit.count(@api_true)
+    count =
+      case DepositsCountCache.fetch(@api_true) do
+        nil -> Chain.get_table_rows_total_count(Deposit, @api_true)
+        cached_count -> Decimal.to_integer(cached_count)
+      end
 
     conn
     |> put_status(200)
@@ -471,13 +461,7 @@ defmodule BlockScoutWeb.API.V2.OptimismController do
           _ -> nil
         end
 
-      transfer_token =
-        if not is_nil(msg.transfer_token_address_hash) do
-          case Token.get_by_contract_address_hash(msg.transfer_token_address_hash, @api_true) do
-            nil -> %{contract_address_hash: msg.transfer_token_address_hash, symbol: nil, decimals: nil}
-            t -> %{contract_address_hash: t.contract_address_hash, symbol: t.symbol, decimals: t.decimals}
-          end
-        end
+      transfer_token = fetch_transfer_token(msg.transfer_token_address_hash)
 
       message =
         msg
@@ -496,6 +480,15 @@ defmodule BlockScoutWeb.API.V2.OptimismController do
         |> put_view(ApiView)
         |> put_status(:not_found)
         |> render(:message, %{message: "Invalid message id or the message with such id is not found"})
+    end
+  end
+
+  defp fetch_transfer_token(nil), do: nil
+
+  defp fetch_transfer_token(transfer_token_address_hash) do
+    case Token.get_by_contract_address_hash(transfer_token_address_hash, @api_true) do
+      nil -> %{contract_address_hash: transfer_token_address_hash, symbol: nil, decimals: nil}
+      t -> %{contract_address_hash: t.contract_address_hash, symbol: t.symbol, decimals: t.decimals}
     end
   end
 
@@ -525,16 +518,17 @@ defmodule BlockScoutWeb.API.V2.OptimismController do
   def interop_messages(conn, params) do
     current_chain_id = ChainId.get_id()
 
-    {messages, next_page} =
+    interop_options =
       params
       |> interop_extract_message_filters()
       |> Keyword.merge(paging_options(params))
       |> Keyword.merge(@api_true)
       |> Keyword.merge(current_chain_id: current_chain_id)
-      |> InteropMessage.list()
-      |> split_list_by_page()
 
-    next_page_params = next_page_params(next_page, messages, Map.take(params, ["items_count"]))
+    {messages, next_page_params} =
+      interop_options
+      |> InteropMessage.list()
+      |> paginate_list(%{}, interop_options[:paging_options])
 
     messages_extended =
       messages
@@ -579,20 +573,15 @@ defmodule BlockScoutWeb.API.V2.OptimismController do
     description: "Retrieves a paginated list of withdrawals.",
     parameters:
       base_params() ++
-        define_paging_params([
-          "items_count",
-          "nonce"
-        ]),
+        define_paging_params(["nonce"]),
     responses: [
       ok:
         {"List of withdrawals.", "application/json",
          paginated_response(
            items: Schemas.Optimism.Withdrawal,
            next_page_params_example: %{
-             "items_count" => 50,
              "nonce" => "1766847064778384329583297500742918515827483896875618958121606201292650102"
-           },
-           title_prefix: "Withdrawals"
+           }
          )},
       unprocessable_entity: JsonErrorResponse.response()
     ]
@@ -602,14 +591,15 @@ defmodule BlockScoutWeb.API.V2.OptimismController do
   """
   @spec withdrawals(Plug.Conn.t(), map()) :: Plug.Conn.t()
   def withdrawals(conn, params) do
-    {withdrawals, next_page} =
+    withdrawals_options =
       params
       |> paging_options()
       |> Keyword.put(:api?, true)
-      |> Withdrawal.list()
-      |> split_list_by_page()
 
-    next_page_params = next_page_params(next_page, withdrawals, params)
+    {withdrawals, next_page_params} =
+      withdrawals_options
+      |> Withdrawal.list()
+      |> paginate_list(params, withdrawals_options[:paging_options])
 
     conn
     |> put_status(200)
@@ -1052,7 +1042,7 @@ defmodule BlockScoutWeb.API.V2.OptimismController do
 
       with {:ok, %{body: response_body, status: 200}} <-
              Tesla.get(client, url, opts: [adapter: [timeout: recv_timeout, transport_opts: [timeout: timeout]]]),
-           {:ok, %{"public_key" => "0x" <> key}} <- Jason.decode(response_body),
+           {:ok, %{"public_key" => "0x" <> key}} <- Utils.JSON.decode(response_body),
            {:ok, key_binary} <- Base.decode16(key, case: :mixed),
            true <- byte_size(key_binary) > 0 do
         ConCache.put(InteropMessage.interop_instance_api_url_to_public_key_cache(), instance_api_url, key_binary)

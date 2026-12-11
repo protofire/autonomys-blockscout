@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: LicenseRef-Blockscout
 import Config
 
 # Import all plugins from `rel/plugins`
@@ -71,7 +72,7 @@ end
 # will be used by default
 
 release :blockscout do
-  set version: "10.2.4"
+  set version: "12.1.0"
   set applications: [
     :runtime_tools,
     block_scout_web: :permanent,

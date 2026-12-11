@@ -1,8 +1,8 @@
+# SPDX-License-Identifier: LicenseRef-Blockscout
 defmodule BlockScoutWeb.Schemas.API.V2.General do
   @moduledoc """
   This module defines the schema for general types used in the API.
   """
-  require OpenApiSpex
   use Utils.CompileTimeEnvHelper, chain_type: [:explorer, :chain_type]
 
   alias BlockScoutWeb.Schemas.API.V2.Celo.ElectionReward.Type, as: CeloElectionRewardType
@@ -13,7 +13,7 @@ defmodule BlockScoutWeb.Schemas.API.V2.General do
     EmptyString,
     FloatString,
     FullHash,
-    HexString,
+    HexData,
     IntegerString,
     IntegerStringNullable,
     NullString
@@ -23,16 +23,20 @@ defmodule BlockScoutWeb.Schemas.API.V2.General do
   alias Explorer.Chain.InternalTransaction.CallType
   alias OpenApiSpex.{Parameter, Schema}
   @integer_pattern ~r"^-?([1-9][0-9]*|0)$"
+  @non_negative_integer_pattern ~r"^([1-9][0-9]*|0)$"
   @float_pattern ~r"^([1-9][0-9]*|0)(\.[0-9]+)?$"
   @address_hash_pattern ~r"^0x([A-Fa-f0-9]{40})$"
   @full_hash_pattern ~r"^0x([A-Fa-f0-9]{64})$"
-  @hex_string_pattern ~r"^0x([A-Fa-f0-9]*)$"
+  @hex_quantity_pattern ~r"^0x([A-Fa-f0-9]+)$"
+  @hex_data_pattern ~r"^0x([A-Fa-f0-9]*)$"
 
   if @chain_type == :zilliqa do
-    @token_type_pattern ~r/^\[?(ERC-20|ERC-721|ERC-1155|ERC-404|ZRC-2|ERC-7984)(,(ERC-20|ERC-721|ERC-1155|ERC-404|ZRC-2|ERC-7984))*\]?$/i
+    @token_type_pattern ~r/^\[?(ERC-20|ERC-721|ERC-1155|ERC-404|ZRC-2|ERC-7984|ERC-8056)(,(ERC-20|ERC-721|ERC-1155|ERC-404|ZRC-2|ERC-7984|ERC-8056))*\]?$/i
   else
-    @token_type_pattern ~r/^\[?(ERC-20|ERC-721|ERC-1155|ERC-404|ERC-7984)(,(ERC-20|ERC-721|ERC-1155|ERC-404|ERC-7984))*\]?$/i
+    @token_type_pattern ~r/^\[?(ERC-20|ERC-721|ERC-1155|ERC-404|ERC-7984|ERC-8056)(,(ERC-20|ERC-721|ERC-1155|ERC-404|ERC-7984|ERC-8056))*\]?$/i
   end
+
+  @nft_token_type_pattern ~r/^\[?(ERC-721|ERC-1155|ERC-404)(,(ERC-721|ERC-1155|ERC-404))*\]?$/i
 
   # Matches ISO-like datetime strings where separators between time fields can be ':' or percent-encoded '%3A'.
   # Accepts examples like:
@@ -103,6 +107,24 @@ defmodule BlockScoutWeb.Schemas.API.V2.General do
       required: true,
       description: "End of the time period (ISO 8601 format) In CSV export"
     }
+  end
+
+  @doc """
+  Returns an optional parameter definition for the start of the time period.
+  Used for endpoints like token holders CSV that don't require a time range.
+  """
+  @spec optional_from_period_param() :: Parameter.t()
+  def optional_from_period_param do
+    %{from_period_param() | required: false}
+  end
+
+  @doc """
+  Returns an optional parameter definition for the end of the time period.
+  Used for endpoints like token holders CSV that don't require a time range.
+  """
+  @spec optional_to_period_param() :: Parameter.t()
+  def optional_to_period_param do
+    %{to_period_param() | required: false}
   end
 
   @doc """
@@ -267,7 +289,7 @@ defmodule BlockScoutWeb.Schemas.API.V2.General do
     %Parameter{
       name: :type,
       in: :query,
-      schema: %Schema{type: :string, enum: ["uncle", "reorg", "block"]},
+      schema: %Schema{type: :string, enum: ["uncle", "reorg", "block"], default: "block"},
       required: false,
       description: """
       Filter by block type:
@@ -309,6 +331,17 @@ defmodule BlockScoutWeb.Schemas.API.V2.General do
       schema: %Schema{type: :boolean},
       required: false,
       description: "If true, returns only the request body in the summary endpoint"
+    }
+  end
+
+  @spec include_zero_value_param() :: Parameter.t()
+  def include_zero_value_param do
+    %Parameter{
+      name: :include_zero_value,
+      in: :query,
+      schema: %Schema{type: :boolean, default: true},
+      required: false,
+      description: "If `false`, zero-value call-type internal transactions are excluded from results."
     }
   end
 
@@ -474,10 +507,12 @@ defmodule BlockScoutWeb.Schemas.API.V2.General do
   end
 
   @doc """
-  Returns a parameter definition for sorting transactions by specified fields.
+  Returns a parameter definition for sorting by specified fields.
   """
   @spec sort_param([String.t()]) :: Parameter.t()
   def sort_param(sort_fields) do
+    description = sort_description(sort_fields)
+
     %Parameter{
       name: :sort,
       in: :query,
@@ -486,20 +521,39 @@ defmodule BlockScoutWeb.Schemas.API.V2.General do
         enum: sort_fields
       },
       required: false,
-      description: """
-      Sort transactions by:
-      * block_number - Sort by block number
-      * value - Sort by transaction value
-      * fee - Sort by transaction fee
-      * balance - Sort by account balance
-      * transactions_count - Sort by number of transactions on address
-      * fiat_value - Sort by fiat value of the token transfer
-      * holders_count - Sort by number of token holders
-      * circulating_market_cap - Sort by circulating market cap of the token
-      Should be used together with `order` parameter.
-      """
+      description: description
     }
   end
+
+  @sort_field_descriptions %{
+    "address_hash" => "Sort by address hash",
+    "balance" => "Sort by account balance",
+    "block_number" => "Sort by block number",
+    "blocks_validated" => "Sort by number of blocks validated by the validator",
+    "circulating_market_cap" => "Sort by circulating market cap of the token",
+    "fee" => "Sort by transaction fee",
+    "fiat_value" => "Sort by fiat value",
+    "holders_count" => "Sort by number of token holders",
+    "index" => "Sort by validator index",
+    "state" => "Sort by validator operational state",
+    "total_gas_used" => "Sort by total gas used",
+    "transactions_count" => "Sort by number of transactions",
+    "value" => "Sort by transaction value"
+  }
+
+  defp sort_description(sort_fields) do
+    field_descriptions =
+      sort_fields
+      |> Enum.map_join("\n", fn field -> "* #{field} - #{sort_field_description(field)}" end)
+
+    """
+    Sort results by:
+    #{field_descriptions}
+    Should be used together with `order` parameter.
+    """
+  end
+
+  defp sort_field_description(field), do: Map.get(@sort_field_descriptions, field, "Sort by #{field}")
 
   @doc """
   Returns a parameter definition for sorting order (asc/desc).
@@ -525,10 +579,11 @@ defmodule BlockScoutWeb.Schemas.API.V2.General do
 
   @token_type_param_description """
   Filter by token type. Comma-separated list of:
-  * ERC-20 - Fungible tokens
+  * ERC-20 - Fungible tokens. Does not include ERC-8056, which is a type of its own
   * ERC-721 - Non-fungible tokens
   * ERC-1155 - Multi-token standard
   * ERC-404 - Hybrid fungible/non-fungible tokens
+  * ERC-8056 - Fungible tokens with a scaled UI amount. Such a token is labelled ERC-8056 instead of ERC-20, so list both to get every fungible token
   #{if @chain_type == :zilliqa do
     """
     * ZRC-2 - Fungible tokens on Zilliqa
@@ -575,7 +630,7 @@ defmodule BlockScoutWeb.Schemas.API.V2.General do
           EmptyString,
           %Schema{
             type: :string,
-            pattern: @token_type_pattern
+            pattern: @nft_token_type_pattern
           }
         ]
       },
@@ -599,7 +654,7 @@ defmodule BlockScoutWeb.Schemas.API.V2.General do
     %Parameter{
       name: :topic,
       in: :query,
-      schema: HexString,
+      schema: HexData,
       required: false,
       description: "Log topic param in the query"
     }
@@ -684,16 +739,59 @@ defmodule BlockScoutWeb.Schemas.API.V2.General do
   end
 
   @doc """
-  Returns a parameter definition for reCAPTCHA response token.
+  Returns parameter definitions for the reCAPTCHA headers.
+
+  These headers are consumed by the rate limiter, not by the controller: they are
+  checked only once the endpoint's rate limit has been reached, and a successful
+  verification allows the request instead of returning 429. Only one of them is
+  used per request, in the order listed below.
   """
-  @spec recaptcha_response_param() :: Parameter.t()
-  def recaptcha_response_param do
+  @spec recaptcha_params() :: [Parameter.t()]
+  def recaptcha_params do
+    [
+      %Parameter{
+        name: :"recaptcha-v2-response",
+        in: :header,
+        schema: %Schema{type: :string},
+        required: false,
+        description: "reCAPTCHA v2 response token"
+      },
+      %Parameter{
+        name: :"recaptcha-v3-response",
+        in: :header,
+        schema: %Schema{type: :string},
+        required: false,
+        description: "reCAPTCHA v3 response token"
+      },
+      %Parameter{
+        name: :"scoped-recaptcha-bypass-token",
+        in: :header,
+        schema: %Schema{type: :string},
+        required: false,
+        description:
+          "Bypass token issued to trusted clients for this specific endpoint. May also be passed as the `scoped_recaptcha_bypass_token` query parameter; the header takes precedence"
+      },
+      %Parameter{
+        name: :"recaptcha-bypass-token",
+        in: :header,
+        schema: %Schema{type: :string},
+        required: false,
+        description: "Bypass token issued to trusted clients for all reCAPTCHA-protected endpoints"
+      }
+    ]
+  end
+
+  @doc """
+  Returns a parameter definition for scoped reCAPTCHA bypass token.
+  """
+  @spec scoped_recaptcha_bypass_token_param() :: Parameter.t()
+  def scoped_recaptcha_bypass_token_param do
     %Parameter{
-      name: :recaptcha_response,
+      name: :scoped_recaptcha_bypass_token,
       in: :query,
       schema: %Schema{type: :string},
       required: false,
-      description: "reCAPTCHA response token"
+      description: "Scoped reCAPTCHA bypass token for trusted clients"
     }
   end
 
@@ -737,104 +835,6 @@ defmodule BlockScoutWeb.Schemas.API.V2.General do
       description:
         "Time scale for hot contracts aggregation (5m=5 minutes, 1h=1 hour, 3h=3 hours, 1d=1 day, 7d=7 days, 30d=30 days)",
       name: :scale
-    }
-  end
-
-  @doc """
-  Returns a parameter definition for MUD world address hash.
-  """
-  @spec world_param() :: Parameter.t()
-  def world_param do
-    %Parameter{
-      name: :world,
-      in: :path,
-      schema: AddressHash,
-      required: true,
-      description: "MUD world address hash in the path"
-    }
-  end
-
-  @doc """
-  Returns a parameter definition for MUD system address hash.
-  """
-  @spec system_param() :: Parameter.t()
-  def system_param do
-    %Parameter{
-      name: :system,
-      in: :path,
-      schema: AddressHash,
-      required: true,
-      description: "MUD system address hash in the path"
-    }
-  end
-
-  @doc """
-  Returns a parameter definition for MUD table ID.
-  """
-  @spec table_id_param() :: Parameter.t()
-  def table_id_param do
-    %Parameter{
-      name: :table_id,
-      in: :path,
-      schema: FullHash,
-      required: true,
-      description: "MUD table ID in the path"
-    }
-  end
-
-  @doc """
-  Returns a parameter definition for MUD record ID.
-  """
-  @spec record_id_param() :: Parameter.t()
-  def record_id_param do
-    %Parameter{
-      name: :record_id,
-      in: :path,
-      schema: HexString,
-      required: true,
-      description: "MUD record ID in the path"
-    }
-  end
-
-  @doc """
-  Returns a parameter definition for MUD tables namespace filter.
-  """
-  @spec filter_namespace_param() :: Parameter.t()
-  def filter_namespace_param do
-    %Parameter{
-      name: :filter_namespace,
-      in: :query,
-      schema: %Schema{type: :string},
-      required: false,
-      description: "Filter by namespace"
-    }
-  end
-
-  @doc """
-  Returns a parameter definition for MUD table records key0 filter.
-  """
-  @spec filter_key0_param() :: Parameter.t()
-  def filter_key0_param do
-    %Parameter{
-      name: :filter_key0,
-      in: :query,
-      schema: %Schema{type: :string},
-      required: false,
-      description: "Filter by key0"
-    }
-  end
-
-  @doc """
-  Returns a parameter definition for MUD table records key1 filter.
-  """
-  @spec filter_key1_param() :: Parameter.t()
-  def filter_key1_param do
-    %Parameter{
-      name: :filter_key1,
-      in: :query,
-      schema: %Schema{type: :string},
-      required: false,
-      description: "Filter by key1"
     }
   end
 
@@ -951,6 +951,24 @@ defmodule BlockScoutWeb.Schemas.API.V2.General do
   end
 
   @doc """
+  Returns a parameter definition for a UUID in the path.
+  """
+  @spec uuid_param() :: Parameter.t()
+  def uuid_param do
+    %Parameter{
+      name: :uuid_param,
+      in: :path,
+      schema: %Schema{
+        type: :string,
+        format: :uuid,
+        pattern: ~r/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+      },
+      required: true,
+      description: "UUID for CSV export"
+    }
+  end
+
+  @doc """
   Returns a list of base parameters (api_key and key).
   """
   @spec base_params() :: [Parameter.t()]
@@ -965,18 +983,39 @@ defmodule BlockScoutWeb.Schemas.API.V2.General do
   def paginated_response(options) do
     items_schema = Keyword.fetch!(options, :items)
     next_page_params_example = Keyword.fetch!(options, :next_page_params_example)
+    include_pending_status? = Keyword.get(options, :include_pending_status?, false)
+
+    properties = %{
+      items: %Schema{type: :array, items: items_schema, nullable: false},
+      next_page_params: %Schema{
+        type: :object,
+        nullable: true,
+        additionalProperties: true,
+        example: next_page_params_example
+      }
+    }
+
+    {properties, required} =
+      if include_pending_status? do
+        meta_schema = %Schema{
+          type: :object,
+          nullable: false,
+          properties: %{
+            status: %Schema{type: :integer, enum: [1, 2]},
+            message: %Schema{type: :string, nullable: true}
+          },
+          required: [:status, :message]
+        }
+
+        {Map.put(properties, :meta, meta_schema), [:items, :next_page_params, :meta]}
+      else
+        {properties, [:items, :next_page_params]}
+      end
 
     %Schema{
       type: :object,
-      properties: %{
-        items: %Schema{type: :array, items: items_schema, nullable: false},
-        next_page_params: %Schema{
-          type: :object,
-          nullable: true,
-          example: next_page_params_example
-        }
-      },
-      required: [:items, :next_page_params],
+      properties: properties,
+      required: required,
       nullable: false,
       additionalProperties: false
     }
@@ -1049,7 +1088,7 @@ defmodule BlockScoutWeb.Schemas.API.V2.General do
       in: :query,
       schema: %Schema{type: :integer},
       required: false,
-      description: "Transaction index for paging"
+      description: "Item index for paging"
     },
     "index_nullable" => %Parameter{
       name: :index,
@@ -1058,12 +1097,12 @@ defmodule BlockScoutWeb.Schemas.API.V2.General do
       required: false,
       description: "Transaction index for paging"
     },
-    "block_index" => %Parameter{
-      name: :block_index,
+    "log_index" => %Parameter{
+      name: :log_index,
       in: :query,
-      schema: %Schema{type: :integer},
+      schema: %Schema{type: :integer, minimum: 0},
       required: false,
-      description: "Block index for paging"
+      description: "Log index for paging"
     },
     "inserted_at" => %Parameter{
       name: :inserted_at,
@@ -1128,13 +1167,6 @@ defmodule BlockScoutWeb.Schemas.API.V2.General do
       schema: IntegerString,
       required: false,
       description: "Transaction fee for paging"
-    },
-    "items_count" => %Parameter{
-      name: :items_count,
-      in: :query,
-      schema: %Schema{type: :integer, minimum: 1, maximum: 50},
-      required: false,
-      description: "Number of items returned per page"
     },
     "holders_count" => %Parameter{
       name: :holders_count,
@@ -1220,6 +1252,18 @@ defmodule BlockScoutWeb.Schemas.API.V2.General do
       required: false,
       description: "Smart-contract ID for paging"
     },
+    # TODO: tighten `schema` to `%Schema{type: :integer, minimum: 0}`. Every current consumer of
+    # this paging param keys off a non-negative identifier (batch number, etc.), so accepting
+    # negative integers is wider than the domain. The change is shared across multiple chains'
+    # endpoints (e.g., Arbitrum/Optimism/Scroll/ZkSync batch listings), so it must be done as a
+    # separate sweep that audits every caller of `define_paging_params([..., "number", ...])`.
+    "number" => %Parameter{
+      name: :number,
+      in: :query,
+      schema: %Schema{type: :integer},
+      required: false,
+      description: "Number for paging"
+    },
     "fetched_coin_balance" => %Parameter{
       name: :fetched_coin_balance,
       in: :query,
@@ -1269,6 +1313,13 @@ defmodule BlockScoutWeb.Schemas.API.V2.General do
       schema: IntegerStringNullable,
       required: false,
       description: "Amount for paging"
+    },
+    "account_address_hash" => %Parameter{
+      name: :account_address_hash,
+      in: :query,
+      schema: AddressHash,
+      required: false,
+      description: "Account address hash for paging"
     },
     "associated_account_address_hash" => %Parameter{
       name: :associated_account_address_hash,
@@ -1334,41 +1385,6 @@ defmodule BlockScoutWeb.Schemas.API.V2.General do
       required: false,
       description: "State changes for paging"
     },
-    "world" => %Parameter{
-      name: :world,
-      in: :query,
-      schema: AddressHash,
-      required: false,
-      description: "MUD world address hash for paging"
-    },
-    "table_id" => %Parameter{
-      name: :table_id,
-      in: :query,
-      schema: FullHash,
-      required: false,
-      description: "MUD table ID for paging"
-    },
-    "key_bytes" => %Parameter{
-      name: :key_bytes,
-      in: :query,
-      schema: HexString,
-      required: false,
-      description: "MUD record key_bytes for paging"
-    },
-    "key0" => %Parameter{
-      name: :key0,
-      in: :query,
-      schema: FullHash,
-      required: false,
-      description: "MUD record key0 for paging"
-    },
-    "key1" => %Parameter{
-      name: :key1,
-      in: :query,
-      schema: FullHash,
-      required: false,
-      description: "MUD record key1 for paging"
-    },
     "page_size" => %Parameter{
       name: :page_size,
       in: :query,
@@ -1382,26 +1398,13 @@ defmodule BlockScoutWeb.Schemas.API.V2.General do
       schema: %Schema{type: :string},
       required: false,
       description: "Page token for paging"
-    }
-  }
-
-  @state_changes_paging_params %{
-    # "items_count" is used for pagination for the list of transactions's state changes and it can be higher than 50.
-    # Thus, we extracted it to a separate map.
-    "items_count" => %Parameter{
-      name: :items_count,
-      in: :query,
-      schema: %Schema{type: :integer, minimum: 1},
-      required: false,
-      description: "Cumulative number of items to skip for keyset-based pagination of state changes"
     },
-    # todo: remove in the future as this param is unused in the pagination of state changes
-    "state_changes" => %Parameter{
-      name: :state_changes,
+    "state_changes_count" => %Parameter{
+      name: :state_changes_count,
       in: :query,
-      schema: %Schema{type: :string, nullable: true},
+      schema: %Schema{type: :integer, minimum: 0},
       required: false,
-      description: "State changes for paging"
+      description: "Cumulative number of state changes to skip for keyset-based pagination"
     }
   }
 
@@ -1497,19 +1500,20 @@ defmodule BlockScoutWeb.Schemas.API.V2.General do
   """
   @spec define_paging_params([String.t()]) :: [Parameter.t()]
   def define_paging_params(fields) do
-    Enum.map(fields, fn field ->
-      Map.get(@paging_params, field) || raise "Unknown paging param: #{field}"
-    end)
-  end
+    items_count_param = %Parameter{
+      name: :items_count,
+      in: :query,
+      schema: %Schema{type: :integer, minimum: 1},
+      required: false,
+      description: "Number of items per page"
+    }
 
-  @doc """
-  Returns a list of pagination parameters for `/api/v2/transactions/:transaction_hash_param/state-changes` API endpoint
-  """
-  @spec define_state_changes_paging_params([String.t()]) :: [Parameter.t()]
-  def define_state_changes_paging_params(fields) do
-    Enum.map(fields, fn field ->
-      Map.get(@state_changes_paging_params, field) || raise "Unknown paging param: #{field}"
-    end)
+    paging_params =
+      Enum.map(fields, fn field ->
+        Map.get(@paging_params, field) || raise "Unknown paging param: #{field}"
+      end)
+
+    [items_count_param | paging_params]
   end
 
   @doc """
@@ -1535,6 +1539,12 @@ defmodule BlockScoutWeb.Schemas.API.V2.General do
   def integer_pattern, do: @integer_pattern
 
   @doc """
+  Returns the non-negative integer pattern.
+  """
+  @spec non_negative_integer_pattern() :: Regex.t()
+  def non_negative_integer_pattern, do: @non_negative_integer_pattern
+
+  @doc """
   Returns the float pattern.
   """
   @spec float_pattern() :: Regex.t()
@@ -1553,8 +1563,14 @@ defmodule BlockScoutWeb.Schemas.API.V2.General do
   def full_hash_pattern, do: @full_hash_pattern
 
   @doc """
-  Returns the regex pattern for validating hex strings.
+  Returns the regex pattern for validating hex-encoded quantities (JSON-RPC QUANTITY).
   """
-  @spec hex_string_pattern() :: Regex.t()
-  def hex_string_pattern, do: @hex_string_pattern
+  @spec hex_quantity_pattern() :: Regex.t()
+  def hex_quantity_pattern, do: @hex_quantity_pattern
+
+  @doc """
+  Returns the regex pattern for validating hex-encoded data (JSON-RPC DATA).
+  """
+  @spec hex_data_pattern() :: Regex.t()
+  def hex_data_pattern, do: @hex_data_pattern
 end

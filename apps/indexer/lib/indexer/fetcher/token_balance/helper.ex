@@ -1,9 +1,8 @@
+# SPDX-License-Identifier: LicenseRef-Blockscout
 defmodule Indexer.Fetcher.TokenBalance.Helper do
   @moduledoc """
   Common functions for `Indexer.Fetcher.TokenBalance.Historical` and `Indexer.Fetcher.TokenBalance.Current` modules
   """
-
-  require Logger
 
   alias EthereumJSONRPC.Utility.RangesHelper
   alias Explorer.Chain.Address.{CurrentTokenBalance, TokenBalance}

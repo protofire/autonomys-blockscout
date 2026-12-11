@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: LicenseRef-Blockscout
 defmodule BlockScoutWeb.Account.API.V2.EmailController do
   use BlockScoutWeb, :controller
   use Utils.CompileTimeEnvHelper, invalid_session_key: [:block_scout_web, :invalid_session_key]
@@ -37,7 +38,7 @@ defmodule BlockScoutWeb.Account.API.V2.EmailController do
         "user_id" => user.uid
       }
 
-      case HttpClient.post(url, Jason.encode!(body), headers) do
+      case HttpClient.post(url, Utils.JSON.encode!(body), headers) do
         {:ok, %{body: _body, status_code: 201}} ->
           identity
           |> Identity.changeset(%{verification_email_sent_at: DateTime.utc_now()})

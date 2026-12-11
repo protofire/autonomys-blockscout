@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: LicenseRef-Blockscout
 defmodule Explorer.RepoTest do
   use Explorer.DataCase
 
@@ -10,17 +11,15 @@ defmodule Explorer.RepoTest do
 
   describe "safe_insert_all/3" do
     test "inserting duplicate rows in one chunk is logged before re-raising exception" do
-      transaction = insert(:transaction) |> with_block()
+      _transaction = insert(:transaction) |> with_block()
 
       params =
         params_for(
           :internal_transaction,
           from_address_hash: insert(:address).hash,
           to_address_hash: insert(:address).hash,
-          transaction_hash: transaction.hash,
           index: 0,
           block_number: 35,
-          block_hash: transaction.block_hash,
           transaction_index: 0
         )
 

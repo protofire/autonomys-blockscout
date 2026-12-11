@@ -1,11 +1,9 @@
+# SPDX-License-Identifier: LicenseRef-Blockscout
 defmodule Explorer.Account.Identity do
   @moduledoc """
     Identity of user fetched via Oauth
   """
   use Explorer.Schema
-
-  require Logger
-  require Poison
 
   alias BlockScoutWeb.Chain
   alias Ecto.Multi
