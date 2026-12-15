@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: LicenseRef-Blockscout
 defmodule BlockScoutWeb.Schemas.API.V2.Optimism.Deposit do
   @moduledoc """
   This module defines the schema for the Optimism Deposit struct.
@@ -8,6 +9,7 @@ defmodule BlockScoutWeb.Schemas.API.V2.Optimism.Deposit do
   alias OpenApiSpex.Schema
 
   OpenApiSpex.schema(%{
+    title: "OptimismDeposit",
     description: "Optimism Deposit struct.",
     type: :object,
     properties: %{

@@ -4,11 +4,11 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project Overview
 
-Autonomys fork of **Blockscout** (v9.3.2) — an EVM blockchain explorer. Customized for the Autonomys network (Chain ID 870, native token AI3). Built with Elixir/OTP as a Phoenix umbrella project.
+Autonomys fork of **Blockscout** (v12.1.0) — an EVM blockchain explorer. Customized for the Autonomys network (Chain ID 870, native token AI3). Built with Elixir/OTP as a Phoenix umbrella project.
 
 ## Tool Versions
 
-- Elixir 1.19.4-otp-27, Erlang 27.3.4.6, Node.js 20.17.0 (see `.tool-versions`)
+- Elixir 1.20.5-otp-29, Erlang 29.1.2, Node.js 20.17.0 (see `.tool-versions`)
 
 ## Build & Run Commands
 

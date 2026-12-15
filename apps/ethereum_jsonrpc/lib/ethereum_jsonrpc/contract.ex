@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: LicenseRef-Blockscout
 defmodule EthereumJSONRPC.Contract do
   @moduledoc """
   Smart contract functions executed by `eth_call`.
@@ -195,8 +196,10 @@ defmodule EthereumJSONRPC.Contract do
         el
 
       el ->
-        {int, _} = Integer.parse(el)
-        int
+        case Integer.parse(el) do
+          {int, ""} -> int
+          _ -> {:error, :invalid_integer}
+        end
     end)
   end
 

@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: LicenseRef-Blockscout
 defmodule Explorer.History.Process do
   @moduledoc """
   Creates the GenServer process used by a Historian to compile_history and to save_records.
@@ -48,7 +49,7 @@ defmodule Explorer.History.Process do
 
   # Actions
 
-  @spec successful_compilation(Historian.record(), module()) :: any()
+  @spec successful_compilation(Historian.history_record(), module()) :: any()
   defp successful_compilation(records, historian) do
     historian.save_records(records)
     schedule_next_compilation()

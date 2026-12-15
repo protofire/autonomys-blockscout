@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: LicenseRef-Blockscout
 defmodule Explorer.Migrator.ReindexInternalTransactionsWithIncompatibleStatus do
   @moduledoc """
   Searches for all failed transactions for which all internal transactions are successful
@@ -52,7 +53,9 @@ defmodule Explorer.Migrator.ReindexInternalTransactionsWithIncompatibleStatus do
     it_query =
       from(
         it in InternalTransaction,
-        where: parent_as(:transaction).hash == it.transaction_hash and it.index > 0,
+        where:
+          parent_as(:transaction).block_number == it.block_number and
+            parent_as(:transaction).index == it.transaction_index and it.index > 0,
         select: 1
       )
 
@@ -60,7 +63,8 @@ defmodule Explorer.Migrator.ReindexInternalTransactionsWithIncompatibleStatus do
       from(
         it in InternalTransaction,
         where:
-          parent_as(:transaction).hash == it.transaction_hash and it.index > 0 and
+          parent_as(:transaction).block_number == it.block_number and
+            parent_as(:transaction).index == it.transaction_index and it.index > 0 and
             (not is_nil(it.error) or not is_nil(it.error_id)),
         select: 1
       )
@@ -83,7 +87,7 @@ defmodule Explorer.Migrator.ReindexInternalTransactionsWithIncompatibleStatus do
 
     pending_operations_type = PendingOperationsHelper.pending_operations_type()
 
-    {_total, inserted} =
+    {count, inserted} =
       case pending_operations_type do
         "blocks" ->
           params =
@@ -123,6 +127,8 @@ defmodule Explorer.Migrator.ReindexInternalTransactionsWithIncompatibleStatus do
 
       InternalTransactionFetcher.async_fetch(block_numbers, transactions, false)
     end
+
+    count
   end
 
   @impl FillingMigration

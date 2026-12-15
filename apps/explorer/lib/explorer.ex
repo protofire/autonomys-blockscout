@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: LicenseRef-Blockscout
 defmodule Explorer do
   @moduledoc """
   Explorer keeps the contexts that define your domain
@@ -6,8 +7,6 @@ defmodule Explorer do
   Contexts are also responsible for managing your data, regardless
   if it comes from the database, an external API or others.
   """
-
-  require Logger
 
   @doc """
   Returns the configured coin for `Explorer`

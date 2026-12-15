@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: LicenseRef-Blockscout
 defmodule Indexer.Block.FetcherTest do
   # `async: false` due to use of named GenServer
   use EthereumJSONRPC.Case, async: false
@@ -298,6 +299,13 @@ defmodule Indexer.Block.FetcherTest do
     test "can import range with all synchronous imported schemas", %{
       block_fetcher: %Fetcher{json_rpc_named_arguments: json_rpc_named_arguments} = block_fetcher
     } do
+      initial_env = Application.get_env(:indexer, Indexer.Fetcher.InternalTransaction)
+
+      on_exit(fn ->
+        Application.put_env(:indexer, Indexer.Fetcher.InternalTransaction, initial_env)
+      end)
+
+      Application.put_env(:indexer, Indexer.Fetcher.InternalTransaction, disabled?: false)
       block_number = @first_full_block_number
 
       if Application.get_env(:explorer, :chain_type) == :filecoin do
@@ -670,7 +678,8 @@ defmodule Indexer.Block.FetcherTest do
                             bytes:
                               <<83, 189, 136, 72, 114, 222, 62, 72, 134, 146, 136, 27, 174, 236, 38, 46, 123, 149, 35,
                                 77, 57, 101, 36, 140, 57, 254, 153, 47, 255, 212, 51, 229>>
-                          }
+                          },
+                          transaction_index: 0
                         }
                       ],
                       transactions: [
@@ -1198,7 +1207,8 @@ defmodule Indexer.Block.FetcherTest do
                               bytes:
                                 <<83, 189, 136, 72, 114, 222, 62, 72, 134, 146, 136, 27, 174, 236, 38, 46, 123, 149, 35,
                                   77, 57, 101, 36, 140, 57, 254, 153, 47, 255, 212, 51, 229>>
-                            }
+                            },
+                            transaction_index: 0
                           },
                           %Log{
                             index: 1,
@@ -1207,7 +1217,8 @@ defmodule Indexer.Block.FetcherTest do
                               bytes:
                                 <<83, 189, 136, 72, 114, 222, 62, 72, 134, 146, 136, 27, 174, 236, 38, 46, 123, 149, 35,
                                   77, 57, 101, 36, 140, 57, 254, 153, 47, 255, 212, 51, 229>>
-                            }
+                            },
+                            transaction_index: 0
                           }
                         ],
                         transactions: [

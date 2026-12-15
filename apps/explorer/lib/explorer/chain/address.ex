@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: LicenseRef-Blockscout
 defmodule Explorer.Chain.Address.Schema do
   @moduledoc """
     A stored representation of a web3 address.
@@ -135,19 +136,14 @@ defmodule Explorer.Chain.Address.Schema do
         field(:transactions_count, :integer)
         field(:token_transfers_count, :integer)
         field(:gas_used, :integer)
+        field(:counters_updated_at, :integer) :: Block.block_number() | nil
         field(:ens_domain_name, :string, virtual: true)
         field(:metadata, :any, virtual: true)
+        field(:contract_creation_internal_transaction, :map, virtual: true)
 
         has_one(:smart_contract, SmartContract, references: :hash)
         has_one(:token, Token, foreign_key: :contract_address_hash, references: :hash)
         has_one(:proxy_implementations, Implementation, foreign_key: :proxy_address_hash, references: :hash)
-
-        has_one(
-          :contract_creation_internal_transaction,
-          InternalTransaction,
-          foreign_key: :created_contract_address_hash,
-          references: :hash
-        )
 
         has_one(
           :contract_creation_transaction,
@@ -179,7 +175,6 @@ defmodule Explorer.Chain.Address do
   A stored representation of a web3 address.
   """
 
-  require Bitwise
   require Explorer.Chain.Address.Schema
 
   use Explorer.Schema
@@ -196,7 +191,7 @@ defmodule Explorer.Chain.Address do
 
   import Explorer.Chain.SmartContract.Proxy.Models.Implementation, only: [proxy_implementations_association: 0]
 
-  @optional_attrs ~w(contract_code fetched_coin_balance fetched_coin_balance_block_number nonce verified gas_used transactions_count token_transfers_count)a
+  @optional_attrs ~w(contract_code fetched_coin_balance fetched_coin_balance_block_number nonce verified gas_used transactions_count token_transfers_count counters_updated_at)a
   @chain_type_optional_attrs (case @chain_type do
                                 :filecoin ->
                                   ~w(filecoin_id filecoin_robust filecoin_actor_type)a
@@ -215,17 +210,7 @@ defmodule Explorer.Chain.Address do
   """
   @type hash :: Hash.t()
 
-  @derive {Poison.Encoder,
-           except: [
-             :__meta__,
-             :smart_contract,
-             :token,
-             :contract_creation_internal_transaction,
-             :contract_creation_transaction,
-             :names
-           ]}
-
-  @derive {Jason.Encoder,
+  @derive {JSON.Encoder,
            except: [
              :__meta__,
              :smart_contract,
@@ -472,11 +457,16 @@ defmodule Explorer.Chain.Address do
     Preloads provided contracts associations if address has contract_code which is not nil
   """
   @spec maybe_preload_smart_contract_associations(__MODULE__.t(), list, list) :: __MODULE__.t()
+  def maybe_preload_smart_contract_associations(address, associations, options)
+
   def maybe_preload_smart_contract_associations(%__MODULE__{contract_code: nil} = address, _associations, _options),
     do: address
 
-  def maybe_preload_smart_contract_associations(%__MODULE__{contract_code: _} = address, associations, options),
-    do: Chain.select_repo(options).preload(address, associations)
+  def maybe_preload_smart_contract_associations(%__MODULE__{contract_code: _} = address, associations, options) do
+    address
+    |> Chain.select_repo(options).preload(associations)
+    |> maybe_preload_contract_creation_internal_transaction(options)
+  end
 
   @doc """
   Counts all the addresses where the `fetched_coin_balance` is > 0.
@@ -529,6 +519,13 @@ defmodule Explorer.Chain.Address do
   @doc """
   Lists the top `t:Explorer.Chain.Address.t/0`'s' in descending order based on coin balance and address hash.
 
+  The first page in the default order is served from `Explorer.Chain.Cache.Accounts`
+  when it holds enough entries; otherwise the cache is refilled through
+  `Explorer.Chain.Cache.Accounts.Refresher`, which runs the query once for all
+  requests that miss at the same time.
+
+  Addresses listed in `TOP_ADDRESSES_EXCLUDED_ADDRESSES` (see
+  `excluded_top_addresses/0`) are left out of every page and of the cache.
   """
   @spec list_top_addresses :: [{__MODULE__.t(), non_neg_integer()}]
   def list_top_addresses(options \\ []) do
@@ -540,7 +537,7 @@ defmodule Explorer.Chain.Address do
       |> Accounts.atomic_take_enough()
       |> case do
         nil ->
-          get_addresses(options)
+          Accounts.Refresher.fetch_top_addresses(paging_options.page_size)
 
         accounts ->
           accounts
@@ -548,6 +545,22 @@ defmodule Explorer.Chain.Address do
     else
       fetch_top_addresses(options)
     end
+  end
+
+  @doc """
+  Fetches as many top addresses as `Explorer.Chain.Cache.Accounts` holds from
+  the database and replaces the content of the cache with them.
+
+  This is the cache refill behind `list_top_addresses/1`; request handlers
+  should call that function instead, so concurrent misses share one query.
+  """
+  @spec fetch_and_cache_top_addresses() :: [__MODULE__.t()]
+  def fetch_and_cache_top_addresses do
+    addresses = fetch_top_addresses(paging_options: %PagingOptions{page_size: Accounts.max_size()}, api?: true)
+
+    Accounts.replace(addresses)
+
+    addresses
   end
 
   @doc """
@@ -671,15 +684,6 @@ defmodule Explorer.Chain.Address do
   def eoa_with_code?(%NotLoaded{}), do: nil
   def eoa_with_code?(_), do: false
 
-  defp get_addresses(options) do
-    addresses = fetch_top_addresses(options)
-
-    addresses
-    |> Accounts.update()
-
-    addresses
-  end
-
   @default_sorting [desc: :fetched_coin_balance, asc: :hash]
 
   defp fetch_top_addresses(options) do
@@ -704,11 +708,31 @@ defmodule Explorer.Chain.Address do
           )
 
         base_query
+        |> exclude_configured_top_addresses()
         |> Chain.join_associations(necessity_by_association)
         |> SortingHelper.apply_sorting(sorting_options, @default_sorting)
         |> SortingHelper.page_with_sorting(paging_options, sorting_options, @default_sorting)
         |> Chain.select_repo(options).all()
     end
+  end
+
+  # Leaves the query untouched when `TOP_ADDRESSES_EXCLUDED_ADDRESSES` is unset.
+  @spec exclude_configured_top_addresses(Ecto.Query.t()) :: Ecto.Query.t()
+  defp exclude_configured_top_addresses(query) do
+    case excluded_top_addresses() do
+      [] -> query
+      hashes -> where(query, [a], a.hash not in ^hashes)
+    end
+  end
+
+  @doc """
+  Downcased hashes of the addresses excluded from the top addresses list
+  (`TOP_ADDRESSES_EXCLUDED_ADDRESSES`), for example a protocol reserve whose
+  balance would otherwise sit on top of the ranking.
+  """
+  @spec excluded_top_addresses() :: [String.t()]
+  def excluded_top_addresses do
+    Application.get_env(:explorer, __MODULE__, [])[:excluded_top_addresses] || []
   end
 
   @doc """
@@ -831,6 +855,66 @@ defmodule Explorer.Chain.Address do
   end
 
   @doc """
+  Preloads the contract creation internal transaction for the given address or
+  list of addresses.
+
+  For each address, this function finds the most relevant internal transaction
+  whose `created_contract_address_hash` resolves to the address hash, preloads
+  its related addresses, and assigns it to the virtual
+  `:contract_creation_internal_transaction` field.
+
+  When a list of addresses is provided, the function performs a single batch
+  query for all address hashes, builds a map keyed by
+  `created_contract_address_hash`, and attaches the matched internal transaction
+  to each address.
+
+  ## Parameters
+
+    - `addresses`: An `Explorer.Chain.Address.t/0`, a list of addresses, `[]`, or `nil`
+    - `options`: A keyword list of options used to select the repo (for example, `api?: true`)
+
+  ## Returns
+
+    - A list of addresses with `:contract_creation_internal_transaction`
+      populated when the input is a list
+    - A single address with `:contract_creation_internal_transaction`
+      populated when the input is a single struct
+  """
+  @spec maybe_preload_contract_creation_internal_transaction([__MODULE__.t()] | __MODULE__.t() | nil, [Chain.api?()]) ::
+          [__MODULE__.t()] | __MODULE__.t() | nil
+  def maybe_preload_contract_creation_internal_transaction(addresses, options)
+
+  def maybe_preload_contract_creation_internal_transaction([], _options), do: []
+  def maybe_preload_contract_creation_internal_transaction(nil, _options), do: nil
+
+  def maybe_preload_contract_creation_internal_transaction(addresses, options) when is_list(addresses) do
+    if Application.get_env(:explorer, :api_disable_contract_creation_internal_transaction_association, false) do
+      addresses
+    else
+      address_hashes = Enum.map(addresses, & &1.hash)
+
+      internal_transactions_map =
+        contract_creation_internal_transaction_preload_query()
+        |> InternalTransaction.where_address_match_by_hash(:created_contract_address, address_hashes, options)
+        |> Chain.select_repo(options).all()
+        |> InternalTransaction.preload_addresses([], Chain.select_repo(options))
+        |> Map.new(&{&1.created_contract_address_hash, &1})
+
+      Enum.map(addresses, &%{&1 | contract_creation_internal_transaction: internal_transactions_map[&1.hash]})
+    end
+  end
+
+  def maybe_preload_contract_creation_internal_transaction(address, options) do
+    if Application.get_env(:explorer, :api_disable_contract_creation_internal_transaction_association, false) do
+      address
+    else
+      [address]
+      |> maybe_preload_contract_creation_internal_transaction(options)
+      |> List.first()
+    end
+  end
+
+  @doc """
   Creates a query for preloading contract creation internal transactions.
 
   This query filters for internal transactions with index > 0, sorts them by:
@@ -848,17 +932,17 @@ defmodule Explorer.Chain.Address do
   """
   @spec contract_creation_internal_transaction_preload_query() :: Ecto.Query.t()
   def contract_creation_internal_transaction_preload_query do
-    from(
-      it in InternalTransaction,
-      where: it.index > 0,
-      order_by: [
-        asc_nulls_first: coalesce(it.error, type(it.error_id, :string)),
-        desc: it.block_number,
-        desc: it.transaction_index,
-        desc: it.index
-      ],
-      limit: 1
+    InternalTransaction
+    |> InternalTransaction.join_transaction_query()
+    |> where([it], it.index > 0)
+    |> order_by([it],
+      asc_nulls_first: it.error_id,
+      desc: it.block_number,
+      desc: it.transaction_index,
+      desc: it.index
     )
+    |> limit(1)
+    |> select_merge([_it, t], %{transaction: t})
   end
 
   @doc """
@@ -918,142 +1002,6 @@ defmodule Explorer.Chain.Address do
     ]
   end
 
-  @doc """
-  Returns contract creation internal transaction association specification.
-
-  ## Note
-  IMPORTANT: This association function should be used ONLY for single address
-  operations. Using it with multiple addresses may produce unexpected results.
-
-  As noted in [Ecto documentation](https://hexdocs.pm/ecto/Ecto.Query.html#preload/3-preload-queries),
-  operations like `limit` and `offset` in preload queries affect the entire
-  result set, not each individual association. When working with collections of
-  addresses, consider using window functions instead of these helpers.
-
-  ## Returns
-  A keyword list with the contract creation internal transaction association.
-  """
-  @spec contract_creation_internal_transaction_association() :: keyword()
-  def contract_creation_internal_transaction_association do
-    [
-      contract_creation_internal_transaction: Address.contract_creation_internal_transaction_preload_query()
-    ]
-  end
-
-  @doc """
-  Same as `contract_creation_internal_transaction_association/0`, but
-  preloads a nested association for the `from_address` field. Used for Filecoin
-  chain type.
-  """
-  @spec contract_creation_internal_transaction_with_from_address_association() :: keyword()
-  def contract_creation_internal_transaction_with_from_address_association do
-    [
-      contract_creation_internal_transaction: {
-        contract_creation_internal_transaction_preload_query(),
-        :from_address
-      }
-    ]
-  end
-
-  @doc """
-  Returns contract creation transaction associations.
-
-  By default, includes both the regular transaction association and the internal
-  transaction association. Can be customized via the `include_internal_transaction`
-  parameter.
-
-  ## Parameters
-
-    - `include_internal_transaction`: Whether to include the internal transaction
-      association. Defaults to `true`. Set to `false` to return only the regular
-      transaction association.
-
-  ## Returns
-
-  A list containing the contract creation transaction associations.
-  """
-  @spec contract_creation_transaction_associations(boolean()) :: [keyword()]
-  def contract_creation_transaction_associations(include_internal_transaction \\ true) do
-    if include_internal_transaction do
-      [
-        contract_creation_transaction_association(),
-        contract_creation_internal_transaction_association()
-      ]
-    else
-      [contract_creation_transaction_association()]
-    end
-  end
-
-  @doc """
-  Same as `contract_creation_transaction_associations/1`, but preloads a nested
-  association for the `from_address` field. Used for Filecoin chain type.
-
-  ## Parameters
-
-    - `include_internal_transaction`: Whether to include the internal transaction
-      association. Defaults to `true`. Set to `false` to return only the regular
-      transaction association.
-
-  ## Returns
-
-  A list containing the contract creation transaction associations with from_address.
-  """
-  @spec contract_creation_transaction_with_from_address_associations(boolean()) :: [keyword()]
-  def contract_creation_transaction_with_from_address_associations(include_internal_transaction \\ true) do
-    if include_internal_transaction do
-      [
-        contract_creation_transaction_with_from_address_association(),
-        contract_creation_internal_transaction_with_from_address_association()
-      ]
-    else
-      [contract_creation_transaction_with_from_address_association()]
-    end
-  end
-
-  @doc """
-  Finds contract addresses from a list of hashes.
-
-  ## Parameters
-
-    - `hashes`: A list of hashes to search for contract addresses.
-    - `options`: An optional keyword list of options.
-
-  ## Options
-
-    - `:necessity_by_association`: A map of associations with their necessity (default: `%{}`).
-
-  ## Returns
-
-    - `{:ok, addresses}`: A tuple with `:ok` and a list of found addresses.
-    - `{:error, :not_found}`: A tuple with `:error` and `:not_found` if no addresses are found.
-
-  """
-  @spec find_contract_addresses([Hash.Address.t()], [Chain.necessity_by_association_option() | Chain.api?()]) ::
-          {:ok, [__MODULE__.t()]} | {:error, :not_found}
-  def find_contract_addresses(
-        hashes,
-        options \\ []
-      ) do
-    necessity_by_association =
-      options
-      |> Keyword.get(:necessity_by_association, %{})
-      |> Map.merge(%{
-        Implementation.proxy_implementations_association() => :optional
-      })
-
-    hashes
-    |> addresses_with_bytecode_query()
-    |> Chain.join_associations(necessity_by_association)
-    |> Chain.select_repo(options).all()
-    |> Enum.map(fn address_result ->
-      update_address_result(address_result, options, true)
-    end)
-    |> case do
-      [] -> {:error, :not_found}
-      addresses -> {:ok, addresses}
-    end
-  end
-
   @spec update_address_result(
           map() | nil,
           [Chain.necessity_by_association_option() | Chain.api?() | Chain.ip()],
@@ -1094,14 +1042,12 @@ defmodule Explorer.Chain.Address do
   """
   @spec creation_internal_transaction_query(binary() | Hash.t()) :: Ecto.Query.t()
   def creation_internal_transaction_query(address_hash) do
-    from(
-      it in InternalTransaction,
-      inner_join: t in assoc(it, :transaction),
-      where: it.created_contract_address_hash == ^address_hash,
-      where: t.status == ^1,
-      order_by: [desc: it.block_number],
-      limit: 1
-    )
+    InternalTransaction
+    |> InternalTransaction.join_transaction_query()
+    |> InternalTransaction.where_address_match_by_hash(:created_contract_address, address_hash, [])
+    |> where(as(:transaction).status == ^:ok)
+    |> order_by([it], desc: it.block_number, desc: it.transaction_index, desc: it.index)
+    |> limit(1)
   end
 
   @doc """
@@ -1132,6 +1078,13 @@ defmodule Explorer.Chain.Address do
     |> address_with_bytecode_query()
     |> Chain.join_associations(necessity_by_association)
     |> Chain.select_repo(options).one()
+    |> then(fn address ->
+      if Keyword.get(options, :preload_contract_creation_internal_transaction, false) do
+        Address.maybe_preload_contract_creation_internal_transaction(address, options)
+      else
+        address
+      end
+    end)
     |> update_address_result(options, false)
     |> case do
       nil -> {:error, :not_found}

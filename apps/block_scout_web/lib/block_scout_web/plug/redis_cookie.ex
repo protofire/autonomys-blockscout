@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: LicenseRef-Blockscout
 defmodule BlockScoutWeb.Plug.RedisCookie do
   @moduledoc """
     Extended version of Plug.Session.COOKIE from https://github.com/elixir-plug/plug/blob/main/lib/plug/session/cookie.ex
@@ -66,6 +67,10 @@ defmodule BlockScoutWeb.Plug.RedisCookie do
     binary
   end
 
+  # The binary has already been verified (`MessageVerifier`) or decrypted
+  # (`MessageEncryptor`) with `secret_key_base` in `read_raw_cookie/2`, so it
+  # is not attacker-controlled. Mirrors upstream `Plug.Session.COOKIE`.
+  # sobelow_skip ["Misc.BinToTerm"]
   defp decode({:ok, binary}, :external_term_format, log) do
     {:term,
      try do
