@@ -62,7 +62,8 @@ jobs:
           --build-arg CACHE_ADDRESS_WITH_BALANCES_UPDATE_INTERVAL= \
           --cache-from blockscout/blockscout:buildcache \
           -f ./docker/Dockerfile .
-          docker push ${{ env.IMAGE_REGISTRY }}/${{ env.IMAGE_REPOSITORY }}-indexer --all-tags
+          docker push ${{ env.IMAGE_REGISTRY }}/${{ env.IMAGE_REPOSITORY }}-indexer:${{ env.BRANCH_NAME }}-${{ env.IMAGE_TAG }}
+          docker push ${{ env.IMAGE_REGISTRY }}/${{ env.IMAGE_REPOSITORY }}-indexer:${{ env.BRANCH_NAME }}-latest
 
   api:
     needs: check
@@ -104,4 +105,5 @@ jobs:
           --build-arg CACHE_ADDRESS_WITH_BALANCES_UPDATE_INTERVAL= \
           --cache-from blockscout/blockscout:buildcache \
           -f ./docker/Dockerfile .
-          docker push ${{ env.IMAGE_REGISTRY }}/${{ env.IMAGE_REPOSITORY }}-api --all-tags
+          docker push ${{ env.IMAGE_REGISTRY }}/${{ env.IMAGE_REPOSITORY }}-api:${{ env.BRANCH_NAME }}-${{ env.IMAGE_TAG }}
+          docker push ${{ env.IMAGE_REGISTRY }}/${{ env.IMAGE_REPOSITORY }}-api:${{ env.BRANCH_NAME }}-latest
